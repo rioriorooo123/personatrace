@@ -1,4 +1,4 @@
-name: Deploy PersonaTrace to GitHub Pages
+name: Test and deploy PersonaTrace to GitHub Pages
 on:
   push:
     branches: [main]
@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Run automated engine tests
+        run: node test.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site

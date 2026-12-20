@@ -1,1 +1,28 @@
-const {evaluate,parseRules}=require('./engine');const assert=require('node:assert/strict');const tests=[()=>assert.equal(evaluate('NOVA',parseRules('+ nova'))[0].pass,true),()=>assert.equal(evaluate('Atlas',parseRules('- Atlas'))[0].pass,false),()=>assert.equal(evaluate('Nova',parseRules('- Atlas'))[0].pass,true),()=>assert.equal(evaluate('a\n b',parseRules('+ a b'))[0].pass,true),()=>assert.throws(()=>parseRules('invalid')),()=>assert.deepEqual(parseRules(''),[]),()=>assert.throws(()=>evaluate('x',[{type:'bad',text:'x'}])),()=>assert.equal(evaluate('Atlas',parseRules('+ Nova'))[0].pass,false)];tests.forEach(t=>t());console.log(`${tests.length}/${tests.length} tests passed`);
+'use strict';const assert=require('node:assert/strict');const e=require('./engine'),imp=require('./importers'),sem=require('./semantic'),api=require('./api');
+const tests=[
+()=>assert.equal(e.evaluate('NOVA',e.parseRules('+ nova'))[0].pass,true),
+()=>assert.equal(e.evaluate('Atlas',e.parseRules('- Atlas'))[0].pass,false),
+()=>assert.equal(e.evaluate('Nova',e.parseRules('- Atlas'))[0].pass,true),
+()=>assert.equal(e.evaluate('a\n b',e.parseRules('+ a b'))[0].pass,true),
+()=>assert.throws(()=>e.parseRules('invalid')),
+()=>assert.deepEqual(e.parseRules(''),[]),
+()=>assert.throws(()=>e.evaluate('x',[{type:'bad',text:'x'}])),
+()=>assert.equal(e.evaluate('Atlas',e.parseRules('+ Nova'))[0].pass,false),
+()=>assert.deepEqual(e.parseProfileCriteria('must: Nova\navoid: Atlas').map(x=>x.type),['contains','excludes']),
+()=>assert.throws(()=>e.parseProfileCriteria('Please be affectionate')),
+()=>assert.equal(e.compare({baseline:'Nova',candidate:'Atlas',rules:'+ Nova'}).candidateSummary.passed,0),
+()=>assert.equal(e.driftSeries([{caseId:'a',createdAt:'2026-01-01',results:{candidateSummary:{passed:1,total:2}},data:{candTone:'4'}}],'a')[0].accuracy,0.5),
+()=>assert.equal(imp.parseHistory(JSON.stringify([{role:'assistant',content:'Hello'}]))[0].text,'Hello'),
+()=>assert.equal(imp.parseHistory(JSON.stringify([{title:'Test',mapping:{n:{parent:null,message:{author:{role:'assistant'},content:{parts:['Hi there']}}}}}]))[0].conversation,'Test'),
+()=>assert.equal(imp.parseHistory(JSON.stringify({messages:[{role:'assistant',content:{parts:['Hi']}}]}))[0].text,'Hi'),
+()=>assert.equal(imp.parseHistory('{"role":"assistant","content":"hello"}\n','sample.jsonl')[0].text,'hello'),
+()=>assert.throws(()=>imp.parseHistory('{}')),
+()=>assert.equal(sem.cosine([1,0],[0,1]),0),
+()=>assert.equal(sem.cosine([1,0],[1,0]),1),
+()=>assert.throws(()=>api.validateEndpoint('http://example.com/v1/chat/completions')),
+()=>assert.match(api.validateEndpoint('http://localhost:11434/v1/chat/completions'),/^http:/),
+()=>assert.equal(api.extractText({choices:[{message:{content:'Hi'}}]}),'Hi'),
+async()=>assert.equal(await api.complete({endpoint:'https://api.example.com/v1/chat/completions',model:'test',prompt:'hello',fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:'response'}}]})})}),'response'),
+async()=>{const c=require('./crypto'); const x=await c.encrypt({answer:'Nova'},'A strong password 123!'); assert.deepEqual(await c.decrypt(x,'A strong password 123!'),{answer:'Nova'});await assert.rejects(()=>c.decrypt(x,'wrongpassword'))},
+];
+(async()=>{for(const [i,t] of tests.entries())try{await t()}catch(err){console.error('FAIL',i+1,err);process.exitCode=1;return;}console.log(`${tests.length}/${tests.length} engine/import/crypto/API tests passed`);})();
