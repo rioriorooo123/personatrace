@@ -3,8 +3,9 @@
   "private": true,
   "description": "Local-first AI consistency lab. The app itself has no runtime dependencies.",
   "scripts": {
-    "test": "node test.js",
-    "test:browser": "playwright test"
+    "test": "node test.js && node server/test.js",
+    "test:browser": "playwright test",
+    "start:sync": "node server/index.js"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0"

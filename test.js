@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const e = require('./engine'), imp = require('./importers'), sem = require('./semantic'), api = require('./api'), backup = require('./backup'), store = require('./storage');
+const e = require('./engine'), imp = require('./importers'), sem = require('./semantic'), api = require('./api'), backup = require('./backup'), store = require('./storage'), sync = require('./sync');
 const tests = [
 () => assert.equal(e.evaluate('NOVA', e.parseRules('+ nova'))[0].pass, true),
 () => assert.equal(e.evaluate('Atlas', e.parseRules('- Atlas'))[0].pass, false),
@@ -136,8 +136,36 @@ async () => {
   assert.match(html, /passphraseConfirm/);
   assert.match(html, /backupExport/);
   assert.match(html, /plaintext/);
+  assert.match(html, /syncServerUrl/);
+  assert.match(html, /cannot be recovered/);
+  assert.match(html, /sync\.js/);
   const license = fs.readFileSync('./LICENSE', 'utf8');
   assert.match(license, /MIT License/);
+},
+
+// Optional sync helpers: URL rules, merge-by-id, chunking, zero-knowledge envelopes
+() => assert.throws(() => sync.normalizeServerUrl('')),
+() => assert.equal(sync.normalizeServerUrl('http://127.0.0.1:8787/'), 'http://127.0.0.1:8787'),
+() => assert.throws(() => sync.normalizeServerUrl('http://example.com')),
+() => assert.equal(sync.mergeByIdPreferNewer(
+  [{ id: 'c1', updatedAt: '2026-01-02', data: { n: 2 } }],
+  [{ id: 'c1', updatedAt: '2026-01-01', data: { n: 1 } }, { id: 'c2', updatedAt: '2026-01-03', data: { n: 3 } }],
+  backup.mergeById
+).map(x => x.id).sort().join(','), 'c1,c2'),
+() => assert.equal(sync.splitPlaintext('abcdef', 2).join(''), 'abcdef'),
+async () => {
+  const saltA = Buffer.alloc(16, 1).toString('base64');
+  const saltB = Buffer.alloc(16, 2).toString('base64');
+  const keys = await sync.deriveAccountKeys('A strong password 123!', saltA, saltB, 100000);
+  const envelope = await sync.encryptPayload(keys.encKey, 'case:one', { id: 'one', data: { caseName: 'Secret Nova' } });
+  assert.equal(envelope.includes('Secret Nova'), false);
+  assert.equal(envelope.includes('A strong password 123!'), false);
+  const opened = await sync.decryptPayload(keys.encKey, 'case:one', envelope);
+  assert.equal(opened.data.caseName, 'Secret Nova');
+  await assert.rejects(() => sync.decryptPayload(keys.encKey, 'case:other', envelope));
+  const chunks = await sync.encodeRecord(keys.encKey, 'case:big', { id: 'big', text: 'Z'.repeat(4000) }, 800);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(item => item.ciphertext.length <= 800));
 }
 ];
 (async () => { for (const [i, t] of tests.entries()) try { await t() } catch (err) { console.error('FAIL', i + 1, err); process.exitCode = 1; return; } console.log(`${tests.length}/${tests.length} engine/import/crypto/API tests passed`); })();
