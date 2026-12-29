@@ -1,0 +1,12 @@
+{
+  "name": "personatrace",
+  "private": true,
+  "description": "Local-first AI consistency lab. The app itself has no runtime dependencies.",
+  "scripts": {
+    "test": "node test.js",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}
