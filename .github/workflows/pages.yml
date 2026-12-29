@@ -19,6 +19,8 @@ jobs:
         uses: actions/checkout@v4
       - name: Run automated engine tests
         run: node test.js
+      - name: Run sync server tests
+        run: node server/test.js
       - name: Install Playwright
         run: npm ci && npx playwright install --with-deps chromium
       - name: Run browser tests
@@ -35,10 +37,14 @@ jobs:
         uses: actions/checkout@v4
       - name: Configure Pages
         uses: actions/configure-pages@v5
+      - name: Assemble static site
+        run: |
+          mkdir -p _site
+          cp index.html styles.css engine.js importers.js crypto.js backup.js storage.js sync.js semantic.js api.js app.js _site/
       - name: Upload site
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
