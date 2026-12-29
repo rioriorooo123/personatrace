@@ -3,6 +3,17 @@
 const enc=new TextEncoder(), dec=new TextDecoder();
 function to64(bytes){let binary='';for(const x of bytes)binary+=String.fromCharCode(x);return btoa(binary);}
 function from64(s){if(typeof s!=='string'||s.length>30000000)throw Error('Invalid encoded data');return Uint8Array.from(atob(s), c=>c.charCodeAt(0));}
+function passphraseStrength(p){
+ if(typeof p!=='string'||p.length<10)return 'short';
+ const unique=new Set(p).size;
+ if(unique<=2)return 'weak';
+ if(/^(.)\1+$/.test(p))return 'weak';
+ if(/^(.{1,4})\1+$/.test(p))return 'weak';
+ const lower=p.toLowerCase();
+ const sequences=['01234567890123456789','abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz','qwertyuiopasdfghjklzxcvbnm'];
+ if(sequences.some(seq=>seq.includes(lower)||[...seq].reverse().join('').includes(lower)))return 'weak';
+ return 'ok';
+}
 async function keyFor(pass,salt,iterations){
  if(typeof pass!=='string'||pass.length<10)throw new Error('Use a passphrase of at least 10 characters.');
  const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
@@ -22,5 +33,5 @@ async function decrypt(box,pass){
  try{const data=await crypto.subtle.decrypt({name:'AES-GCM',iv:from64(box.iv)},key,from64(box.ciphertext));return JSON.parse(dec.decode(data));}
  catch{throw Error('Unable to decrypt. Check the passphrase or file integrity.');}
 }
-return {encrypt,decrypt};
+return {encrypt,decrypt,passphraseStrength};
 });
