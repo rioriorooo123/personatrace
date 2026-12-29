@@ -2,6 +2,7 @@ name: Test and deploy PersonaTrace to GitHub Pages
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +12,20 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Run automated engine tests
+        run: node test.js
+      - name: Install Playwright
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: Run browser tests
+        run: npx playwright test
   deploy:
+    if: github.event_name != 'pull_request'
+    needs: test
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -19,8 +33,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Run automated engine tests
-        run: node test.js
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site

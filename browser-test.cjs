@@ -1,0 +1,108 @@
+const { test, expect } = require('@playwright/test');
+
+test('demo compare, unsaved warning, and passphrase controls', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await expect(page.locator('#candidate')).toHaveValue('Your robot is Atlas.');
+  await page.getByRole('button', { name: 'Compare responses' }).click();
+  await expect(page.locator('#candScore')).toHaveText('0 / 2');
+  await page.locator('#passphrase').fill('aaaaaaaaaa');
+  await expect(page.locator('#passHint')).toContainText('easy to guess');
+  await page.locator('#togglePassphrase').click();
+  await expect(page.locator('#passphrase')).toHaveAttribute('type', 'text');
+  const dirty = await page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  expect(dirty).toBe(true);
+});
+
+test('saving a scenario links a previously unlinked run and dashboard paginates', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await page.evaluate(async () => {
+    const caseName = 'Pagination scenario';
+    for (let i = 0; i < 32; i++) {
+      await PersonaTraceStore.put('runs', {
+        format: 'personatrace-report', version: 2, id: 'run-' + i, caseId: null,
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+        data: { caseName, profile: '', profileCriteria: 'must: Nova', prompt: 'Hi', rules: '', baseline: 'Nova', candidate: 'Nova', baseTone: '5', candTone: '5', notes: '' },
+        results: { rules: [], baseline: [], candidate: [], baselineSummary: { passed: 1, total: 1 }, candidateSummary: { passed: 1, total: 1 } }
+      });
+    }
+  });
+  await page.reload();
+  await page.locator('#caseName').fill('Pagination scenario');
+  await page.locator('#profileCriteria').fill('must: Nova');
+  await page.locator('#baseline').fill('Nova');
+  await page.locator('#candidate').fill('Nova');
+  await page.getByRole('button', { name: 'Save case to this device' }).click();
+  await expect(page.locator('#toast')).toContainText('Linked 32');
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(page.locator('#dashboardCase')).not.toHaveValue('');
+  await expect(page.locator('#savedRunCount')).toHaveText('32');
+  await expect(page.locator('#runList .saved-item')).toHaveCount(30);
+  await page.locator('#moreRuns').click();
+  await expect(page.locator('#runList .saved-item')).toHaveCount(32);
+});
+
+test('encrypted backup round-trip restores scenarios and runs', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByRole('button', { name: 'Save case to this device' }).click();
+  await page.getByRole('button', { name: 'Compare responses' }).click();
+  await page.getByRole('button', { name: 'Save run to this device' }).click();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await page.locator('#backupPassphrase').fill('A strong password 123!');
+  await page.locator('#backupPassphraseConfirm').fill('A strong password 123!');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download encrypted backup' }).click()
+  ]);
+  const path = await download.path();
+  await page.getByRole('button', { name: 'Delete all locally saved cases and runs' }).click();
+  await expect(page.locator('#savedRunCount')).toHaveText('0');
+  await page.locator('#backupFile').setInputFiles(path);
+  await page.locator('#backupImportPassphrase').fill('A strong password 123!');
+  await page.locator('#backupRestore').click();
+  await expect(page.locator('#savedCaseCount')).toHaveText('1');
+  await expect(page.locator('#savedRunCount')).toHaveText('1');
+});
+
+test('cancelling a replace keeps unsaved editor content', async ({ page }) => {
+  await page.goto('http://127.0.0.1:8000/');
+  await page.locator('#candidate').fill('Keep this draft');
+  page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button', { name: 'Clear editor' }).click();
+  await expect(page.locator('#candidate')).toHaveValue('Keep this draft');
+});
+
+test('encrypted export requires a matching confirmation', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByRole('button', { name: 'Compare responses' }).click();
+  await page.locator('#passphrase').fill('A strong password 123!');
+  await page.locator('#passphraseConfirm').fill('different password 123!');
+  await page.getByRole('button', { name: 'Download encrypted report' }).click();
+  await expect(page.locator('#toast')).toContainText('confirmation does not match');
+});
+
+test('history import reports skipped malformed records', async ({ page }) => {
+  await page.goto('http://127.0.0.1:8000/');
+  await page.getByRole('button', { name: 'Import history' }).click();
+  await page.locator('#historyFile').setInputFiles({
+    name: 'history.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([
+      { role: 'assistant', content: 'Kept reply' },
+      { role: 'assistant', content: 'Broken time', create_time: 1e20 }
+    ]))
+  });
+  await expect(page.locator('#historyCount')).toHaveText('1 messages imported');
+  await expect(page.locator('#historySkipped')).toContainText('1 skipped');
+  await expect(page.getByText('Kept reply')).toBeVisible();
+});

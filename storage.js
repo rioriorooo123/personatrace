@@ -5,7 +5,16 @@ async function db(){if(!indexedDB)throw Error('IndexedDB is unavailable in this 
 async function op(store,mode,cb){const d=await db();return new Promise((resolve,reject)=>{const tx=d.transaction(store,mode),obj=tx.objectStore(store);let result;const req=cb(obj);req.onsuccess=()=>{result=req.result;};tx.oncomplete=()=>{d.close();resolve(result);};tx.onerror=()=>{d.close();reject(tx.error);};});}
 async function put(store,v){if(!STORES.includes(store))throw Error('Invalid store');return op(store,'readwrite',obj=>obj.put(v));}
 async function all(store){if(!STORES.includes(store))throw Error('Invalid store');return op(store,'readonly',obj=>obj.getAll());}
+async function get(store,id){if(!STORES.includes(store))throw Error('Invalid store');return op(store,'readonly',obj=>obj.get(id));}
 async function remove(store,id){if(!STORES.includes(store))throw Error('Invalid store');return op(store,'readwrite',obj=>obj.delete(id));}
 async function clear(){const d=await db();return new Promise((resolve,reject)=>{const tx=d.transaction(STORES,'readwrite');for(const s of STORES)tx.objectStore(s).clear();tx.oncomplete=()=>{d.close();resolve();};tx.onerror=()=>{d.close();reject(tx.error);};});}
-return {put,all,remove,clear};
+async function requestPersistence(){
+ try{
+  const storage=typeof navigator!=='undefined'?navigator.storage:null;
+  if(!storage?.persist)return {supported:false,persisted:false};
+  if(storage.persisted && await storage.persisted())return {supported:true,persisted:true};
+  return {supported:true,persisted:!!await storage.persist()};
+ }catch{return {supported:false,persisted:false};}
+}
+return {put,all,get,remove,clear,requestPersistence};
 });
