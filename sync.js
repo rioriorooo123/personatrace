@@ -88,17 +88,74 @@ function mergeByIdPreferNewer(local,remote,mergeById){
  return merge([...localMap.values()],winners);
 }
 
+function payloadKey(item){
+ try{return JSON.stringify(item?.data??item);}catch{return String(item?.id||'');}
+}
+
+function conflictCopyId(id){
+ const suffix='-conflict-'+Date.now().toString(36)+'-'+Math.random().toString(16).slice(2,8);
+ return String(id||'item').slice(0,Math.max(1,180-suffix.length))+suffix;
+}
+
+function mergeKeepingConflicts(local,remote,kind){
+ const localMap=new Map((local||[]).map(item=>[item.id,item]));
+ const records=[], copies=[];
+ const seen=new Set();
+ for(const item of remote||[]){
+  if(!item?.id)continue;
+  seen.add(item.id);
+  const prev=localMap.get(item.id);
+  if(!prev){records.push(item);continue;}
+  if(payloadKey(prev)===payloadKey(item)){
+   records.push(recordStamp(item)>=recordStamp(prev)?item:prev);
+   continue;
+  }
+  const remoteNewer=recordStamp(item)>=recordStamp(prev);
+  const winner=remoteNewer?item:prev;
+  const loser=remoteNewer?prev:item;
+  records.push(winner);
+  const copy={...loser,id:conflictCopyId(loser.id),conflictOf:loser.id,data:{...(loser.data||{})}};
+  const label=kind==='runs'?(copy.data.caseName||'Unnamed scenario'):(copy.data.caseName||'Unnamed scenario');
+  copy.data.caseName=label.includes('(conflicted copy)')?label:label+' (conflicted copy)';
+  copies.push(copy);
+ }
+ for(const item of local||[]) if(!seen.has(item.id)) records.push(item);
+ return {records:[...records,...copies], copies};
+}
+
+function friendlyNetworkError(err){
+ const message=String(err?.message||err||'');
+ if(err?.name==='TypeError'||/failed to fetch|load failed|networkerror|network request failed/i.test(message)){
+  return Error("Can't reach the sync server, check the address or your connection");
+ }
+ return err instanceof Error?err:Error(message||'Sync request failed.');
+}
+
+async function checkServerHealth(serverUrl,fetcher=fetch){
+ const url=normalizeServerUrl(serverUrl);
+ let response;
+ try{
+  response=await fetcher(url+'/health',{method:'GET',credentials:'omit',redirect:'error'});
+ }catch(err){
+  throw friendlyNetworkError(err);
+ }
+ if(!response.ok)throw Error('The sync server did not answer the health check. Check the address.');
+ let json=null;
+ try{json=await response.json();}catch{json=null;}
+ if(!json||json.ok!==true)throw Error('That address did not look like a PersonaTrace sync server.');
+ return url;
+}
+
 function logicalId(kind,id){return kind+':'+id;}
 function chunkId(base,index){return base+'#'+index;}
 function isChunkId(id){return /#\d+$/.test(id);}
-function baseId(id){return String(id).replace(/#\d+$/,'');}
 
 function memoryStorage(){
  const map=new Map();
  return {getItem:k=>map.has(k)?map.get(k):null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};
 }
 
-function createSessionStore({staySignedIn=false,local=typeof localStorage!=='undefined'?localStorage:memoryStorage(),session=typeof sessionStorage!=='undefined'?sessionStorage:memoryStorage()}={}){
+function createSessionStore({local=typeof localStorage!=='undefined'?localStorage:memoryStorage(),session=typeof sessionStorage!=='undefined'?sessionStorage:memoryStorage()}={}){
  return {
   saveToken(token,persist){
    session.setItem(TOKEN_KEY,token);
@@ -114,7 +171,12 @@ function createSessionStore({staySignedIn=false,local=typeof localStorage!=='und
 async function request(serverUrl,path, {method='GET',token,body,fetcher=fetch}={}){
  const headers={'Content-Type':'application/json'};
  if(token)headers.Authorization='Bearer '+token;
- const response=await fetcher(serverUrl+path,{method,headers,body:body==null?undefined:JSON.stringify(body)});
+ let response;
+ try{
+  response=await fetcher(serverUrl+path,{method,headers,body:body==null?undefined:JSON.stringify(body),credentials:'omit',redirect:'error'});
+ }catch(err){
+  throw friendlyNetworkError(err);
+ }
  let json=null;
  try{json=await response.json();}catch{json=null;}
  if(!response.ok){
@@ -306,7 +368,7 @@ async function syncOnce(ctx){
 
 return {
  APP,ITERATIONS,normalizeServerUrl,validateUsername,deriveAccountKeys,encryptPayload,decryptPayload,
- splitPlaintext,mergeByIdPreferNewer,createSessionStore,signUp,signIn,signOut,deleteAccount,
+ splitPlaintext,mergeByIdPreferNewer,mergeKeepingConflicts,friendlyNetworkError,checkServerHealth,createSessionStore,signUp,signIn,signOut,deleteAccount,
  pullAll,pushSnapshot,changePassphrase,syncOnce,encodeRecord,logicalId,fetchConfig
 };
 });

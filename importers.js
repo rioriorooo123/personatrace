@@ -1,13 +1,31 @@
 (function(root, factory) {const api=factory();if(typeof module==='object' && module.exports)module.exports=api;else root.PersonaTraceImport=api;})(typeof globalThis!=='undefined'?globalThis:this,function(){
 'use strict';
 const MESSAGE_LIMIT=25000;
-function roleOf(m){return String(m?.author?.role || m?.role || m?.speaker || '').toLowerCase();}
+function roleOf(m){
+ const raw=String(m?.author?.role || m?.role || m?.speaker || m?.sender || '').toLowerCase();
+ if(raw==='human'||raw==='user')return 'user';
+ if(raw==='model'||raw==='assistant'||raw==='bot')return 'assistant';
+ return raw;
+}
 function contentOf(m){
  const c=m?.content??m?.message??m?.text??'';
  if(typeof c==='string')return c;
- if(Array.isArray(c))return c.filter(x=>typeof x==='string'||typeof x?.text==='string').map(x=>typeof x==='string'?x:x.text).join('\n');
+ if(Array.isArray(c))return c.map(part=>{
+  if(typeof part==='string')return part;
+  if(typeof part?.text==='string')return part.text;
+  if(part?.type==='tool_use'||part?.type==='tool_result'||part?.content_type==='code')return part.text||part.input||part.name||'';
+  return '';
+ }).filter(Boolean).join('\n');
  if(typeof c?.text==='string')return c.text;
  if(Array.isArray(c?.parts))return c.parts.filter(x=>typeof x==='string'||typeof x?.text==='string'||x?.kind==='text').map(x=>typeof x==='string'?x:(x.text||'')).join('\n');
+ return '';
+}
+function chatgptKind(msg){
+ const role=roleOf(msg);
+ const contentType=String(msg?.content?.content_type||msg?.content_type||'').toLowerCase();
+ const recipient=String(msg?.recipient||'').toLowerCase();
+ if(role==='tool'||contentType==='execution_output'||contentType==='system_error'||recipient==='all'&&role==='tool')return 'tool';
+ if(contentType==='code'||recipient&&recipient!=='all')return 'tool-call';
  return '';
 }
 function timestampOf(m){
@@ -35,7 +53,9 @@ function normalizeMessage(m, conversation, idx, stats){
   const role=roleOf(m);const text=contentOf(m).trim();if(!text)return null;
   const stamp=timestampOf(m);
   if(!stamp.ok){if(stats)stats.skipped++;return null;}
-  return {id:String(m?.id??idx),role,text,conversation:conversation||'Imported conversation',at:stamp.at};
+  const kind=m?.kind||chatgptKind(m);
+  const branch=m?.branch||'';
+  return {id:String(m?.id??idx),role,text,conversation:conversation||'Imported conversation',at:stamp.at,kind,branch,label:m?.label||''};
  }catch{if(stats)stats.skipped++;return null;}
 }
 function parseConversationArray(arr,title='Imported conversation',stats){
@@ -82,7 +102,17 @@ function parseChatGPTConversation(conv, stats, options={}){
   values.sort((a,b)=>depth(a.id)-depth(b.id));
   selected=values;
  }
- return selected.map((node,i)=>normalizeMessage(node.msg,conv.title||'ChatGPT conversation',i,stats)).filter(Boolean);
+ const activeIds=new Set(selected.map(node=>node.id));
+ const messages=selected.map((node,i)=>normalizeMessage({...node.msg,branch:'active',label:chatgptKind(node.msg)==='tool'||chatgptKind(node.msg)==='tool-call'?'Tool call':''},conv.title||'ChatGPT conversation',i,stats)).filter(Boolean);
+ if(options.includeAlternates){
+  const extras=[...nodes.values()].filter(node=>node.msg && !activeIds.has(node.id));
+  extras.forEach((node,i)=>{
+   const kind=chatgptKind(node.msg);
+   const normalized=normalizeMessage({...node.msg,branch:'alternate',label:kind?'Alternate branch · tool call':'Alternate branch'},conv.title||'ChatGPT conversation',selected.length+i,stats);
+   if(normalized)messages.push(normalized);
+  });
+ }
+ return messages;
 }
 function portableText(parts){
  if(!Array.isArray(parts))return '';
@@ -129,6 +159,66 @@ function parsePortableRecords(records, stats){
 function looksLikePortable(records){
  return Array.isArray(records)&&records.some(x=>x&&x.type==='manifest'&&x.schema_version===1);
 }
+function looksLikeClaude(data){
+ const rows=Array.isArray(data)?data:(Array.isArray(data?.conversations)?data.conversations:null);
+ return Array.isArray(rows)&&rows.some(x=>Array.isArray(x?.chat_messages));
+}
+function parseClaudeConversation(conv, stats){
+ const title=conv?.name||conv?.title||'Claude conversation';
+ const rows=Array.isArray(conv?.chat_messages)?conv.chat_messages:[];
+ return rows.map((message,i)=>normalizeMessage({
+  id:message.uuid||message.id||i,
+  role:message.sender||message.role,
+  content:message.content||message.text,
+  created_at:message.created_at||message.updated_at,
+  kind: Array.isArray(message.content)&&message.content.some(part=>part?.type==='tool_use'||part?.type==='tool_result')?'tool-call':'',
+  label: Array.isArray(message.content)&&message.content.some(part=>part?.type==='tool_use'||part?.type==='tool_result')?'Tool call':''
+ },title,i,stats)).filter(Boolean);
+}
+function looksLikeGemini(data){
+ if(Array.isArray(data?.conversations)&&data.conversations.some(x=>Array.isArray(x?.messages)||Array.isArray(x?.conversation)))return true;
+ if(Array.isArray(data)&&data.some(x=>x?.header==='Gemini Apps'||Array.isArray(x?.userInteractions)||x?.title&&String(x.title).startsWith('Prompted')))return true;
+ return false;
+}
+function parseGeminiConversation(conv, stats){
+ const title=conv?.title||conv?.name||'Gemini conversation';
+ const rows=Array.isArray(conv?.messages)?conv.messages:Array.isArray(conv?.conversation)?conv.conversation:[];
+ return rows.map((message,i)=>normalizeMessage({
+  id:message.id||i,
+  role:message.role||message.author,
+  content:message.parts||message.content||message.text,
+  created_at:message.created_at||message.timestamp||message.create_time
+ },title,i,stats)).filter(Boolean);
+}
+function parseGeminiActivity(records, stats){
+ const out=[];
+ records.forEach((record,i)=>{
+  if(!record||typeof record!=='object'){stats.skipped++;return;}
+  const title=record.title||'Gemini Apps';
+  const interactions=Array.isArray(record.userInteractions)?record.userInteractions:[];
+  if(interactions.length){
+   interactions.forEach(item=>{
+    const prompt=item?.userInteraction?.request||item?.request||item?.prompt;
+    const reply=item?.userInteraction?.response||item?.response;
+    if(prompt){
+     const user=normalizeMessage({role:'user',content:typeof prompt==='string'?prompt:JSON.stringify(prompt),created_at:record.time},title,out.length,stats);
+     if(user)out.push(user);
+    }
+    if(reply){
+     const assistant=normalizeMessage({role:'assistant',content:typeof reply==='string'?reply:JSON.stringify(reply),created_at:record.time},title,out.length,stats);
+     if(assistant)out.push(assistant);
+    }
+   });
+   return;
+  }
+  const text=contentOf(record).trim()||String(record.title||'').replace(/^Prompted\s+/i,'').trim();
+  if(!text){stats.skipped++;return;}
+  const role=/^Prompted\b/i.test(record.title||'')?'user':'assistant';
+  const normalized=normalizeMessage({id:record.id||i,role,content:text,created_at:record.time||record.timestamp},'Gemini Apps',i,stats);
+  if(normalized)out.push(normalized);
+ });
+ return out;
+}
 function parseJsonl(text, stats){
  const records=[];
  const lines=String(text).split(/\r?\n/);
@@ -143,19 +233,29 @@ function collectFromData(data, stats, options){
  let messages=[];
  if(Array.isArray(data)){
   if(looksLikePortable(data))messages=parsePortableRecords(data,stats);
+  else if(looksLikeClaude(data))messages=data.flatMap(x=>{try{return parseClaudeConversation(x,stats);}catch{stats.skipped++;return [];}});
+  else if(looksLikeGemini(data))messages=parseGeminiActivity(data,stats);
   else if(data.some(x=>x?.mapping))messages=data.flatMap(x=>{try{return parseChatGPTConversation(x,stats,options);}catch{stats.skipped++;stats.warnings.push('Skipped a ChatGPT conversation that could not be parsed.');return [];}});
+  else if(data.some(x=>Array.isArray(x?.chat_messages)))messages=data.flatMap(x=>parseClaudeConversation(x,stats));
   else if(data.some(x=>Array.isArray(x?.messages)))messages=data.flatMap(x=>parseConversationArray(x.messages||[],x.title,stats));
   else messages=parseConversationArray(data,'Imported conversation',stats);
  }else if(data&&typeof data==='object'){
   if(data.type==='manifest'&&data.schema_version===1)throw new Error('Memory.Vault portable exports are JSONL. Choose the .jsonl file.');
   if(data.mapping)messages=parseChatGPTConversation(data,stats,options);
+  else if(Array.isArray(data.chat_messages))messages=parseClaudeConversation(data,stats);
+  else if(looksLikeGemini(data))messages=Array.isArray(data.conversations)?data.conversations.flatMap(x=>parseGeminiConversation(x,stats)):parseGeminiActivity([data],stats);
   else if(Array.isArray(data.messages))messages=parseConversationArray(data.messages,data.title,stats);
   else if(Array.isArray(data.conversations))messages=data.conversations.flatMap(x=>{
-   try{return x.mapping?parseChatGPTConversation(x,stats,options):parseConversationArray(x.messages||[],x.title,stats);}
+   try{
+    if(x.mapping)return parseChatGPTConversation(x,stats,options);
+    if(Array.isArray(x.chat_messages))return parseClaudeConversation(x,stats);
+    if(Array.isArray(x.messages)||Array.isArray(x.conversation))return parseGeminiConversation(x,stats);
+    return parseConversationArray(x.messages||[],x.title,stats);
+   }
    catch{stats.skipped++;return [];}
   });
   else if(Array.isArray(data.records)&&looksLikePortable([data,...data.records]))messages=parsePortableRecords([data,...data.records],stats);
-  else throw new Error('Unsupported history structure. Expected ChatGPT conversations.json, Memory.Vault portable JSONL, or a generic messages array.');
+  else throw new Error('Unsupported history structure. Expected ChatGPT conversations.json, Claude conversations.json, Gemini JSON, Memory.Vault portable JSONL, or a generic messages array.');
  }else throw new Error('Unsupported history structure.');
  return messages.filter(x=>['assistant','user','system','developer','tool',''].includes(x.role));
 }
@@ -183,7 +283,7 @@ function looksLikeJsonl(text){
  try{const row=JSON.parse(first);return !!(row&&(row.type==='manifest'||row.role||row.mapping||row.messages));}catch{return false;}
 }
 function parseHistory(text,filename='history.json',options){
- return parseHistoryDetailed(text,filename,options).messages;
+ return parseHistoryDetailed(text,filename,{...options,includeAlternates:options?.includeAlternates===true}).messages;
 }
-return {parseHistory,parseHistoryDetailed,parseChatGPTConversation,parseConversationArray,contentOf,MESSAGE_LIMIT};
+return {parseHistory,parseHistoryDetailed,parseChatGPTConversation,parseConversationArray,contentOf,MESSAGE_LIMIT,parseClaudeConversation,parseGeminiConversation};
 });

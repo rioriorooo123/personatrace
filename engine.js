@@ -7,20 +7,26 @@
   const norm = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase('en').replace(/\s+/gu, ' ').trim();
   function parseRules(input, source = 'explicit') {
     if (typeof input !== 'string') throw new TypeError('Rules must be text');
-    return input.split(/\r?\n/).filter(s => s.trim()).map((line, i) => {
+    const rules = [];
+    input.split(/\r?\n/).forEach((line, i) => {
+      if (!line.trim()) return;
       const match = /^\s*([+-])\s*(.*?)\s*$/.exec(line);
       if (!match || !match[2]) throw new Error(`Invalid rule on line ${i + 1}: begin with + (required) or - (forbidden).`);
-      return { type: match[1] === '+' ? 'contains' : 'excludes', text: match[2], source };
+      rules.push({ type: match[1] === '+' ? 'contains' : 'excludes', text: match[2], source });
     });
+    return rules;
   }
   // Only structured profile criteria can be evaluated automatically; prose is retained for human review.
   function parseProfileCriteria(input) {
     if (typeof input !== 'string') throw new TypeError('Profile criteria must be text');
-    return input.split(/\r?\n/).filter(s => s.trim()).map((line, i) => {
+    const criteria = [];
+    input.split(/\r?\n/).forEach((line, i) => {
+      if (!line.trim()) return;
       const m = /^\s*(must|avoid)\s*:\s*(.*?)\s*$/i.exec(line);
-      if (!m || !m[2]) throw new Error(`Profile criterion ${i + 1} must be 'must: phrase' or 'avoid: phrase'.`);
-      return { type: m[1].toLowerCase() === 'must' ? 'contains' : 'excludes', text: m[2], source: 'profile' };
+      if (!m || !m[2]) throw new Error(`Profile criterion on line ${i + 1} must be 'must: phrase' or 'avoid: phrase'.`);
+      criteria.push({ type: m[1].toLowerCase() === 'must' ? 'contains' : 'excludes', text: m[2], source: 'profile' });
     });
+    return criteria;
   }
   function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
