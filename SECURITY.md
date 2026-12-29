@@ -31,6 +31,16 @@ Local IndexedDB copies of saved scenarios and runs are still **plaintext**. Sync
 
 The Content-Security-Policy limits scripts and connections. Sync requests go only to the server URL saved in settings. There is no default sync server. The optional model endpoint remains a separate, user-chosen HTTPS destination.
 
+## Encrypted files
+
+New encrypted reports and backups use format version 2: PBKDF2-SHA256 at 600,000 iterations, AES-256-GCM, and additional authenticated data that binds the public envelope fields. Version 1 files remain readable. The passphrase is never stored.
+
+## Reporting a vulnerability
+
+Please report security issues privately through [GitHub Security Advisories](https://github.com/rioriorooo123/personatrace/security/advisories/new) rather than a public issue. Include the affected version, a short description, and steps to reproduce if you have them. Do not attach real conversation exports, passphrases, API keys, or session tokens.
+
+If you cannot use GitHub advisories, open a minimal public issue asking for a private contact path and leave out exploit details.
+
 ## Deployment
 
 GitHub Pages publishes only the static app files. The `server/` folder is not part of the Pages artifact. Run or deploy the Node server separately, serve it over HTTPS, and paste that URL into the app. See [server/README.md](server/README.md).
