@@ -1,0 +1,19 @@
+{
+  "name": "PersonaTrace",
+  "short_name": "PersonaTrace",
+  "description": "Local-first conversational AI comparison and drift tracking.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#10111e",
+  "theme_color": "#141627",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
