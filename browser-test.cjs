@@ -106,3 +106,61 @@ test('history import reports skipped malformed records', async ({ page }) => {
   await expect(page.locator('#historySkipped')).toContainText('1 skipped');
   await expect(page.getByText('Kept reply')).toBeVisible();
 });
+
+test('optional encrypted account sync pushes and pulls without storing the passphrase', async ({ browser }) => {
+  const username = 'user' + Date.now().toString(36);
+  const passphrase = 'A strong password 123!';
+  const first = await browser.newContext();
+  const page = await first.newPage();
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByRole('button', { name: 'Save case to this device' }).click();
+  await page.getByRole('button', { name: 'Compare responses' }).click();
+  await page.getByRole('button', { name: 'Save run to this device' }).click();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(page.locator('#syncPanel')).toContainText('cannot be recovered');
+  await page.locator('#syncServerUrl').fill('http://127.0.0.1:8787');
+  await page.getByRole('button', { name: 'Save server URL' }).click();
+  await page.locator('#syncUsername').fill(username);
+  await page.locator('#syncPassphrase').fill(passphrase);
+  await page.locator('#syncPassphraseConfirm').fill(passphrase);
+  await page.locator('#staySignedIn').check();
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page.locator('#toast')).toContainText('Account created');
+  await page.getByRole('button', { name: 'Sync now' }).click();
+  await expect(page.locator('#syncStatus')).toContainText('Last sync:');
+  const stored = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage } }));
+  expect(stored.includes(passphrase)).toBe(false);
+  expect(stored.includes('personatrace.sync.token')).toBe(true);
+  await first.close();
+
+  const second = await browser.newContext();
+  const other = await second.newPage();
+  other.on('dialog', dialog => dialog.accept());
+  await other.goto('http://127.0.0.1:8000/');
+  await other.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(other.locator('#savedCaseCount')).toHaveText('0');
+  await other.locator('#syncServerUrl').fill('http://127.0.0.1:8787');
+  await other.getByRole('button', { name: 'Save server URL' }).click();
+  await other.locator('#syncUsername').fill(username);
+  await other.locator('#syncPassphrase').fill(passphrase);
+  await other.getByRole('button', { name: 'Sign in' }).click();
+  await expect(other.locator('#toast')).toContainText('Signed in');
+  await other.locator('#syncPassphrase').fill(passphrase);
+  await other.getByRole('button', { name: 'Sync now' }).click();
+  await expect(other.locator('#savedCaseCount')).toHaveText('1');
+  await expect(other.locator('#savedRunCount')).toHaveText('1');
+  await second.close();
+});
+
+test('local-only path still works when no sync server is configured', async ({ page }) => {
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('http://127.0.0.1:8000/');
+  await expect(page.locator('#syncServerUrl')).toHaveValue('');
+  await page.getByRole('button', { name: 'Load synthetic example' }).click();
+  await page.getByRole('button', { name: 'Save case to this device' }).click();
+  await page.getByRole('button', { name: 'Dashboard' }).click();
+  await expect(page.locator('#savedCaseCount')).toHaveText('1');
+  await expect(page.locator('#syncStatus')).toContainText('Local saves stay on this device');
+});
